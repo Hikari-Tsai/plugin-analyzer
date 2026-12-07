@@ -9,6 +9,50 @@
 
 > 本專案依公開的 DSP 量測方法自行撰寫（clean-room），沒有參考任何第三方分析軟體的程式碼。
 
+## 運作示意
+
+以下三張動畫說明程式最重要的三個運作方式。圖中的插件名稱和數值只是示意，不是實際量測結果。
+
+### 1. 量測：測試訊號 → 你的插件 → 分析
+
+<p align="center"><img src="docs/images/measure.gif" width="800" alt="量測流程：測試訊號經過 Chain 1 與 Chain 2，FFT 後顯示諧波與 THD"></p>
+
+- **測試訊號**：程式自己產生已知的訊號（這裡是 997 Hz、−6 dBFS 的正弦波），每個分頁使用不同的訊號，例如脈衝、掃頻、階梯電平。
+- **Chain 1 / Chain 2**：同一個訊號會同時送進兩條 chain。每條 chain 最多可以串 6 個插件，方便比較兩個插件，或比較同一個插件的兩種設定。
+- **輸出波形**：失真越重，波形的頂端越平（Chain 2 削得比 Chain 1 多）。
+- **頻譜**：輸出經過 FFT 後，基頻以外多出來的 H2、H3、H5…就是插件加上的諧波。這些諧波加總起來就是 **THD**，所以 Chain 2 的 THD 比較高。
+- **延遲補償**：比較前，兩條 chain 會依插件回報的 latency 對齊，所以延遲不同的插件也能直接比較。
+
+每個分頁量什麼、圖要怎麼看，請看 [docs/METRICS.md](docs/METRICS.md)。
+
+### 2. 插件版：在 DAW 裡邊聽邊比
+
+<p align="center"><img src="docs/images/routing.gif" width="800" alt="插件版路由：DAW 音訊依選擇經過原音、Chain 1 或 Chain 2，較短的路徑補延遲到 256 樣本"></p>
+
+把 Plugin Analyzer 插在 DAW 的軌道上，右上角的 **Off / Play 1 / Play 2** 決定你聽到的聲音：
+
+| 選擇 | 聽到的聲音 | 圖中的延遲 |
+|---|---|---|
+| Off | 原音 | 補 256 |
+| Play 1 | 經過 Chain 1 的插件（插件本身延遲 64） | 補 192 |
+| Play 2 | 經過 Chain 2 的插件（插件本身延遲 256） | 補 0 |
+
+- Plugin Analyzer 會向 DAW 回報**兩條 chain 中較大的延遲**（這裡是 256 樣本），延遲較短的路徑自動補上差額。三條路徑的總延遲都一樣，所以播放中切換也不會錯位，可以直接 A/B 比較。
+- 每個 slot 有兩個插件實例，一個量測，一個處理 DAW 的音訊。你調的參數會即時同步到另一個實例，所以量到的就是你聽到的。
+
+更多細節請看下方的[插件版](#插件版aax--vst3--au)。
+
+### 3. MCP：讓 LLM 操作你正在用的視窗
+
+<p align="center"><img src="docs/images/mcp.gif" width="800" alt="MCP 流程：LLM 呼叫 instance_set_parameters 與 instance_measure，視窗中的參數與 THD 隨之更新"></p>
+
+1. 你用自然語言提出要求：「把 Chain 2 的 Drive 調到 50%，再比較兩條 chain 的 THD」。
+2. LLM 透過 `plugin-analyzer-cli mcp`（MCP server）呼叫 `instance_set_parameters`，你畫面上的 Drive 跟著移動。
+3. LLM 再呼叫 `instance_measure` 量測 THD，結果回傳給 LLM。量測不會切換你正在看的分頁。
+4. LLM 用白話解讀數字：Chain 2 的 THD 從 0.67% 升到 2.41%。
+
+這個功能預設關閉，要在 Settings 勾選 **Allow LLM control (MCP)** 才會開啟。它只接受本機（127.0.0.1）的連線，而且每次啟動都會產生新的隨機 token。設定方式請看 [docs/MCP.md](docs/MCP.md)。
+
 ## 功能
 
 > 第一次使用、不確定每個指標在測什麼？請看 **[指標說明（docs/METRICS.md）](docs/METRICS.md)**：用白話解釋每個分頁、圖表怎麼看、什麼數值算好，以及常見情境該看哪裡。
@@ -160,6 +204,7 @@ Source/
   plugin/     插件版的 AudioProcessor 與編輯器
   ui/         圖表、chain 面板、各分頁、設定
 docs/         METRICS.md：每個指標的白話說明；CLI.md：命令列與 JSON 格式；MCP.md：MCP server
+              images/：README 的示意動畫（由 tools/make_diagrams.py 產生）
 Resources/    App 圖示（icon.png，由 tools/make_icon.py 產生）
 Tests/        AnalysisTests：以已知行為的處理器驗證量測結果
               PluginSmokeTest：像 DAW 一樣載入編好的 VST3，驗證 Play 路由、增益與延遲回報
